@@ -9,6 +9,7 @@ import 'package:PiliPlus/grpc/bilibili/app/listener/v1.pbenum.dart'
 import 'package:PiliPlus/http/search.dart';
 import 'package:PiliPlus/models/common/fav_type.dart';
 import 'package:PiliPlus/models/common/video/source_type.dart';
+import 'package:PiliPlus/pages/article/view.dart';
 import 'package:PiliPlus/pages/audio/view.dart';
 import 'package:PiliPlus/pages/dynamics/widgets/vote.dart';
 import 'package:PiliPlus/pages/fan/view.dart';
@@ -219,12 +220,9 @@ abstract final class PiliScheme {
             // bilibili://article/40679479?jump_opus=1&jump_opus_type=1&opus_type=article&h5awaken=random
             String? id = uriDigitRegExp.firstMatch(path)?.group(1);
             if (id != null) {
-              PageUtils.toDupNamed(
-                '/articlePage',
-                parameters: {
-                  'id': id,
-                  'type': 'read',
-                },
+              ArticlePage.toArticlePage(
+                id: id,
+                type: .read,
                 off: off,
               );
               return true;
@@ -298,12 +296,9 @@ abstract final class PiliScheme {
               caseSensitive: false,
             ).matchAsPrefix(path)?.group(1);
             if (cvid != null) {
-              PageUtils.toDupNamed(
-                '/articlePage',
-                parameters: {
-                  'id': cvid,
-                  'type': 'read',
-                },
+              ArticlePage.toArticlePage(
+                id: cvid,
+                type: .read,
                 off: off,
               );
               return true;
@@ -395,7 +390,7 @@ abstract final class PiliScheme {
             Get.to(
               SimpleScaffold(
                 appBar: AppBar(title: const Text('直播')),
-                body: const ViewSafeArea(child: LivePage()),
+                body: const ViewSafeArea.horizontal(child: LivePage()),
               ),
             );
             return true;
@@ -403,7 +398,7 @@ abstract final class PiliScheme {
             Get.to(
               SimpleScaffold(
                 appBar: AppBar(title: const Text('排行榜')),
-                body: const ViewSafeArea(child: RankPage()),
+                body: const ViewSafeArea.horizontal(child: RankPage()),
               ),
             );
             return true;
@@ -462,6 +457,7 @@ abstract final class PiliScheme {
   }
 
   static const b23_tv = 'b23.tv';
+  static const bili2233_cn = 'bili2233.cn';
   static const bilibili = 'bilibili.com';
   static const bilibili_m = 'm.$bilibili';
   static const bilibili_t = 't.$bilibili';
@@ -487,13 +483,15 @@ abstract final class PiliScheme {
       }
     }
 
-    if (!host.contains(bilibili) && !host.contains(b23_tv)) {
+    late final redirect = host.contains(b23_tv) || host.contains(bili2233_cn);
+
+    if (!host.contains(bilibili) && !redirect) {
       launchURL();
       return false;
     }
 
     // redirect
-    if (host.contains(b23_tv)) {
+    if (redirect) {
       String? redirectUrl = await UrlUtils.parseRedirectUrl(uri.toString());
       if (redirectUrl != null) {
         uri = Uri.parse(redirectUrl);
@@ -627,12 +625,9 @@ abstract final class PiliScheme {
       case 'note' || 'note-app':
         String? id = uri.queryParameters['cvid'];
         if (id != null) {
-          PageUtils.toDupNamed(
-            '/articlePage',
-            parameters: {
-              'id': id,
-              'type': 'read',
-            },
+          ArticlePage.toArticlePage(
+            id: id,
+            type: .read,
             off: off,
           );
           return true;
@@ -735,12 +730,9 @@ abstract final class PiliScheme {
           caseSensitive: false,
         ).firstMatch(path)?.group(1);
         if (id != null) {
-          PageUtils.toDupNamed(
-            '/articlePage',
-            parameters: {
-              'id': id,
-              'type': 'read',
-            },
+          ArticlePage.toArticlePage(
+            id: id,
+            type: .read,
             off: off,
           );
           return true;

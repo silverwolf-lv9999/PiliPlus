@@ -12,17 +12,15 @@ import 'package:material_ui/material_ui.dart';
 class BottomControl extends StatelessWidget {
   const BottomControl({
     super.key,
-    required this.maxWidth,
     required this.isFullScreen,
-    required this.animCtr,
+    required this.toolbarAnimCtr,
     required this.controller,
     required this.buildBottomControl,
     required this.videoDetailController,
   });
 
-  final double maxWidth;
   final bool isFullScreen;
-  final AnimationController animCtr;
+  final AnimationController toolbarAnimCtr;
   final PlPlayerController controller;
   final ValueGetter<Widget> buildBottomControl;
   final VideoDetailController videoDetailController;
@@ -47,11 +45,12 @@ class BottomControl extends StatelessWidget {
       ..hoverDx = null
       ..position.value = milliseconds ~/ 1000
       ..onSeekEnd()
-      ..seekTo(Duration(milliseconds: milliseconds), isSeek: false);
+      ..seekTo(Duration(milliseconds: milliseconds));
   }
 
   void _onHover(double dx, int seconds) {
-    if (animCtr.isAnimating) return;
+    if (toolbarAnimCtr.isAnimating) return;
+    if (controller.isSeeking.rawValue) return;
     controller
       ..hoverDx = dx
       ..seekPosition.value = seconds
@@ -59,12 +58,11 @@ class BottomControl extends StatelessWidget {
   }
 
   void _onExit() {
-    if (controller.isSeeking.value || controller.hoverDx == null) {
+    if (controller.isSeeking.rawValue || controller.hoverDx == null) {
       return;
     }
     controller
-      ..hoverDx = null
-      ..showPreview.value = false
+      ..hidePreview()
       ..hideTaskControls();
   }
 
@@ -134,8 +132,7 @@ class BottomControl extends StatelessWidget {
                         child: ViewPointSegmentProgressBar(
                           segments: videoDetailController.viewPointList,
                           onSeek: PlatformUtils.isDesktop
-                              ? (position) =>
-                                    controller.seekTo(position, isSeek: false)
+                              ? controller.seekTo
                               : null,
                         ),
                       ),

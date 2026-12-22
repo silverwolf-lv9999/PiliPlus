@@ -95,7 +95,7 @@ class VideoReplyReplyPanel extends CommonSlidePage {
             ),
           ],
         ),
-        body: ViewSafeArea(
+        body: ViewSafeArea.horizontal(
           child: VideoReplyReplyPanel(
             enableSlide: false,
             oid: oid,
@@ -298,7 +298,7 @@ class _VideoReplyReplyPanelState extends State<VideoReplyReplyPanel>
     final replyItem = ReplyItemGrpc(
       replyItem: firstFloor,
       replyLevel: 2,
-      needDivider: false,
+      needsDivider: false,
       onReply: (replyItem) => _data.onReply(replyItem, index: -1),
       upMid: widget.upMid ?? _data.upMid,
       onCheckReply: (item) => _data.onCheckReply(item, isManual: true),
@@ -591,24 +591,26 @@ class _VideoReplyReplyPanelState extends State<VideoReplyReplyPanel>
       // 树状模式下「查看对话」已冗余（完整对话树可见），屏蔽其入口
       enableViewDialogue: !(Pref.replyTreeEnabled && !isDialogue),
       onReply: (replyItem) => _data.onReply(replyItem, index: index),
-      onDelete: (item, subIndex) => _data.onRemove(index, item, null),
+      onDelete: (item, subIndex) => _data.onRemove(index, item, subIndex),
       upMid: _data.upMid,
-      showDialogue: () => MiniScaffold.of(context).showBottomSheet(
-        constraints: const BoxConstraints(),
-        (context) => VideoReplyReplyPanel(
-          oid: replyItem.oid.toInt(),
-          rpid: replyItem.root.toInt(),
-          dialog: replyItem.dialog.toInt(),
-          replyType: widget.replyType,
-          isVideoDetail: true,
-          isNested: widget.isNested,
-        ),
-      ),
-      jumpToDialogue: () {
-        if (!controller.setIndexById(replyItem.parent)) {
-          SmartDialog.showToast('评论可能已被删除');
-        }
-      },
+      dialogueCallback: isDialogue
+          ? (replyItem) {
+              if (!controller.setIndexById(replyItem.parent)) {
+                SmartDialog.showToast('评论可能已被删除');
+              }
+            }
+          : (replyItem) => MiniScaffold.of(context).showBottomSheet(
+              constraints: const BoxConstraints(),
+              (context) => VideoReplyReplyPanel(
+                oid: replyItem.oid.toInt(),
+                rpid: replyItem.root.toInt(),
+                dialog: replyItem.dialog.toInt(),
+                replyType: widget.replyType,
+                isVideoDetail: true,
+                isNested: widget.isNested,
+              ),
+            ),
+      getReplyChain: () => controller.getParentChain(index, firstFloor),
       onCheckReply: _data.onCheckReply,
     );
   }

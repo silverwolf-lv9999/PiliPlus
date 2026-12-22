@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:PiliPlus/models_new/video/video_detail/episode.dart' as ugc;
+import 'package:material_ui/material_ui.dart';
 
 const double _kTopPadding = 7;
 const double _kBottomPadding = 100;
@@ -60,10 +61,12 @@ double calcItemHeight(ugc.BaseEpisodeItem episode) {
   required int index,
   required int itemCount,
   double extent = _kItemHeight,
+  double topPadding = _kTopPadding,
+  double bottomPadding = _kBottomPadding,
 }) {
   final offset = extent * index;
   final remain = (itemCount - index - 1) * extent;
-  return (offset, remain);
+  return (offset + topPadding, remain + bottomPadding);
 }
 
 const double kPageItemExtent = 150;
@@ -101,6 +104,48 @@ double calcPageItemOffsetSeparated({
   );
   final remain = (itemCount - index - 1) * totalExtent;
   final total = remain + extent + halfExtent;
+  if (total < viewportDimension) {
+    return math.max(0.0, offset - viewportDimension + total);
+  }
+  return offset;
+}
+
+mixin ScrollOffsetMixin<T extends StatefulWidget> on State<T> {
+  int get itemIndex;
+  int get itemCount;
+  ScrollController get scrollController;
+
+  void jumpToCurrent([_]) {
+    final position = scrollController.position;
+    final (double offset, double remain) = calcFixedItemOffset(
+      index: itemIndex,
+      itemCount: itemCount,
+    );
+    final adjustOffset = adjustScrollOffset(
+      offset: offset,
+      remain: remain,
+      viewportDimension: position.viewportDimension,
+    );
+    position.jumpTo(adjustOffset);
+  }
+}
+
+double calcItemCenteredOffset({
+  required int index,
+  required int itemCount,
+  required double extent,
+  required double viewportDimension,
+  double padding = 0.0,
+}) {
+  if (index <= 0) return 0.0;
+  final halfExtent = extent / 2.0;
+  final halfViewport = viewportDimension / 2;
+  final offset = math.max(
+    0.0,
+    index * extent + padding + halfExtent - halfViewport,
+  );
+  final remain = (itemCount - index - 1) * extent + padding;
+  final total = remain + halfViewport + halfExtent;
   if (total < viewportDimension) {
     return math.max(0.0, offset - viewportDimension + total);
   }

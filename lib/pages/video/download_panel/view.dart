@@ -1,9 +1,11 @@
 import 'package:PiliPlus/common/assets.dart';
 import 'package:PiliPlus/common/style.dart';
 import 'package:PiliPlus/common/widgets/badge.dart';
+import 'package:PiliPlus/common/widgets/button/icon_button.dart';
 import 'package:PiliPlus/common/widgets/dialog/dialog.dart';
 import 'package:PiliPlus/common/widgets/image/network_img_layer.dart';
 import 'package:PiliPlus/common/widgets/stat/stat.dart';
+import 'package:PiliPlus/common/widgets/view_safe_area.dart';
 import 'package:PiliPlus/models/common/badge_type.dart';
 import 'package:PiliPlus/models/common/stat_type.dart';
 import 'package:PiliPlus/models/common/video/base_quality.dart';
@@ -194,6 +196,25 @@ class _DownloadPanelState extends State<DownloadPanel> {
                   ],
                 ),
               ),
+              Builder(
+                builder: (context) => iconButton(
+                  size: 34,
+                  iconSize: 20,
+                  tooltip: '缓存字幕/分段',
+                  onPressed: () {
+                    _downloadService.toggleCachePlayInfo();
+                    (context as Element).markNeedsBuild();
+                  },
+                  icon: Icon(
+                    _downloadService.cachePlayInfo
+                        ? Icons.subtitles_outlined
+                        : Icons.subtitles_off_outlined,
+                    color: _downloadService.cachePlayInfo
+                        ? colorScheme.onSurfaceVariant
+                        : colorScheme.outline,
+                  ),
+                ),
+              ),
               if (PlatformUtils.isMobile)
                 Padding(
                   padding: const .only(right: 16),
@@ -319,7 +340,7 @@ class _DownloadPanelState extends State<DownloadPanel> {
                             bvid: episode.bvid ?? IdUtils.av2bv(episode.aid!),
                             cidSet: cidSet,
                             onDownload: (part) => _onDownload(
-                              index: index,
+                              indexInSeason: index,
                               episode: part,
                               parent: episode,
                             ),
@@ -340,7 +361,7 @@ class _DownloadPanelState extends State<DownloadPanel> {
 
   @pragma('vm:notify-debugger-on-exception')
   bool _onDownload({
-    required int index,
+    required int indexInSeason,
     required ugc.BaseEpisodeItem episode,
     bool isFromList = false,
     bool isDownloadAll = false,
@@ -369,7 +390,7 @@ class _DownloadPanelState extends State<DownloadPanel> {
         if (isDownloadAll) {
           for (int i = 0; i < pages.length; i++) {
             _onDownload(
-              index: i,
+              indexInSeason: indexInSeason,
               episode: pages[i],
               parent: episode,
             );
@@ -384,33 +405,31 @@ class _DownloadPanelState extends State<DownloadPanel> {
       switch (episode) {
         case Part part:
           _downloadService.downloadVideo(
-            index: index,
             page: part,
             videoDetail: parent == null ? widget.videoDetail : null,
             videoArc: parent,
             videoQuality: _quality,
             audioQuality: _audioQuality,
-            seasonInfo: widget.videoDetail?.seasonInfo(index),
+            seasonInfo: widget.videoDetail?.seasonInfo(indexInSeason),
             audioOnly: _audioOnly,
             merge: _merge,
           );
           break;
         case ugc.EpisodeItem episode:
           _downloadService.downloadVideo(
-            index: index,
             page: episode.pages!.first,
             videoDetail: null,
             videoArc: episode,
             videoQuality: _quality,
             audioQuality: _audioQuality,
-            seasonInfo: widget.videoDetail?.seasonInfo(index),
+            seasonInfo: widget.videoDetail?.seasonInfo(indexInSeason),
             audioOnly: _audioOnly,
             merge: _merge,
           );
           break;
         case pgc.EpisodeItem episode:
           _downloadService.downloadBangumi(
-            index: index,
+            index: indexInSeason,
             pgcItem: widget.pgcItem!,
             episode: episode,
             quality: _quality,
@@ -444,7 +463,7 @@ class _DownloadPanelState extends State<DownloadPanel> {
     int? cid;
 
     String? cover;
-    bool? cacheWidth;
+    bool? isCacheWidth;
 
     switch (episode) {
       case Part part:
@@ -453,7 +472,7 @@ class _DownloadPanelState extends State<DownloadPanel> {
         title = part.part ?? widget.videoDetail!.title!;
         duration = part.duration;
         pubdate = part.ctime;
-        cacheWidth = part.dimension?.cacheWidth;
+        isCacheWidth = part.dimension?.isCacheWidth;
         break;
       case ugc.EpisodeItem item:
         cid = item.cid;
@@ -466,7 +485,7 @@ class _DownloadPanelState extends State<DownloadPanel> {
             view = stat.view;
             danmaku = stat.danmaku;
           }
-          cacheWidth = arc.dimension?.cacheWidth;
+          isCacheWidth = arc.dimension?.isCacheWidth;
         }
         if (item.attribute == 8) {
           isCharging = true;
@@ -483,7 +502,7 @@ class _DownloadPanelState extends State<DownloadPanel> {
           duration = item.duration == null ? null : item.duration! ~/ 1000;
         }
         pubdate = item.pubTime;
-        cacheWidth = item.dimension?.cacheWidth;
+        isCacheWidth = item.dimension?.isCacheWidth;
         break;
     }
     late final primary = colorScheme.primary;
@@ -499,7 +518,7 @@ class _DownloadPanelState extends State<DownloadPanel> {
               child: InkWell(
                 onTap: () {
                   if (_onDownload(
-                    index: index,
+                    indexInSeason: index,
                     episode: episode,
                     isFromList: true,
                   )) {
@@ -522,7 +541,7 @@ class _DownloadPanelState extends State<DownloadPanel> {
                               src: cover,
                               width: 160,
                               height: 100,
-                              cacheWidth: cacheWidth,
+                              isCacheWidth: isCacheWidth ?? true,
                             ),
                             if (duration != null && duration > 0)
                               PBadge(
@@ -637,44 +656,43 @@ class _DownloadPanelState extends State<DownloadPanel> {
   Widget _buildFooter(Color dividerColor) {
     return Ink(
       color: colorScheme.surfaceContainer,
-      padding: EdgeInsets.only(
-        bottom: MediaQuery.viewPaddingOf(context).bottom,
-      ),
-      child: Row(
-        children: [
-          _buildBottomBtn(
-            text: '缓存全部',
-            onTap: () {
-              showConfirmDialog(
-                context: context,
-                title: const Text('确定缓存全部？'),
-                onConfirm: () {
-                  for (int i = 0; i < widget.episodes.length; i++) {
-                    _onDownload(
-                      index: i,
-                      episode: widget.episodes[i],
-                      isDownloadAll: true,
-                    );
-                  }
-                  if (mounted) setState(() {});
-                },
-              );
-            },
-          ),
-          SizedBox(
-            height: 20,
-            child: VerticalDivider(
-              width: 1,
-              color: dividerColor,
+      child: ViewSafeArea.bottom(
+        child: Row(
+          children: [
+            _buildBottomBtn(
+              text: '缓存全部',
+              onTap: () {
+                showConfirmDialog(
+                  context: context,
+                  title: const Text('确定缓存全部？'),
+                  onConfirm: () {
+                    for (int i = 0; i < widget.episodes.length; i++) {
+                      _onDownload(
+                        indexInSeason: i,
+                        episode: widget.episodes[i],
+                        isDownloadAll: true,
+                      );
+                    }
+                    if (mounted) setState(() {});
+                  },
+                );
+              },
             ),
-          ),
-          _buildBottomBtn(
-            text: '查看缓存',
-            onTap: () => Navigator.of(context).push(
-              GetPageRoute(page: () => const DownloadPage()),
+            SizedBox(
+              height: 20,
+              child: VerticalDivider(
+                width: 1,
+                color: dividerColor,
+              ),
             ),
-          ),
-        ],
+            _buildBottomBtn(
+              text: '查看缓存',
+              onTap: () => Navigator.of(context).push(
+                GetPageRoute(page: () => const DownloadPage()),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
