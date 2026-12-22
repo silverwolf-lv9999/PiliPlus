@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:PiliPlus/common/skeleton/video_reply.dart';
 import 'package:PiliPlus/common/sliver_single_child_delegate.dart';
 import 'package:PiliPlus/common/style.dart';
+import 'package:PiliPlus/common/widgets/dialog/dialog.dart';
 import 'package:PiliPlus/common/widgets/flutter/refresh_indicator.dart';
 import 'package:PiliPlus/common/widgets/loading_widget/http_error.dart';
 import 'package:PiliPlus/common/widgets/pendant_avatar.dart';
@@ -126,6 +127,12 @@ class _VideoReplyReplyPanelState extends State<VideoReplyReplyPanel>
   /// 数据与动作的来源：子面板用父控制器，普通面板用自己。
   VideoReplyReplyController get _data => widget.owner ?? controller;
 
+  /// 是否正在展示上游的线程化评论树（只用于顶层面板）。
+  bool get _showUpstreamTree =>
+      widget.owner == null &&
+      _data.showReplyTree &&
+      _data.replyTree.value != null;
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -221,23 +228,21 @@ class _VideoReplyReplyPanelState extends State<VideoReplyReplyPanel>
         physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
           if (!isDialogue) ...[
-            if ((widget.firstFloor ?? controller.firstFloor.value)
-                case final firstFloor?)
-              _header(theme, firstFloor)
-            else
-              Obx(() {
-                final firstFloor = controller.firstFloor.value;
-                if (firstFloor == null) {
-                  return const SliverToBoxAdapter();
-                }
-                return _header(theme, firstFloor);
-              }),
+            Obx(() {
+              final firstFloor =
+                  widget.firstFloor ?? controller.firstFloor.value;
+              if (firstFloor == null) {
+                return const SliverToBoxAdapter();
+              }
+              return _header(theme, firstFloor);
+            }),
             Obx(() {
               // 整树折叠时不显示分隔行
               controller.collapsedRpids.length;
               return _sortWidget(
                 theme.colorScheme,
                 hide: Pref.replyTreeEnabled &&
+                    !_showUpstreamTree &&
                     controller.collapsedRpids.contains(Int64(widget.rpid)),
               );
             }),
@@ -279,9 +284,10 @@ class _VideoReplyReplyPanelState extends State<VideoReplyReplyPanel>
               final state = _data.loadingState.value;
               // 订阅折叠状态变化，避免嵌套 Obx 导致生命周期冲突
               controller.collapsedRpids.length;
-              // 整树折叠：不渲染任何树行
+              // 整树折叠：不渲染任何树行（上游线程化视图不受 fork 根折叠影响）
               if (!isDialogue &&
                   Pref.replyTreeEnabled &&
+                  !_showUpstreamTree &&
                   controller.collapsedRpids.contains(Int64(widget.rpid))) {
                 return const SliverToBoxAdapter();
               }
@@ -306,7 +312,7 @@ class _VideoReplyReplyPanelState extends State<VideoReplyReplyPanel>
     return SliverMainAxisGroup(
       slivers: [
         SliverToBoxAdapter(
-          child: Pref.replyTreeEnabled
+          child: Pref.replyTreeEnabled && !_showUpstreamTree
               ? _HeaderGuide(
                   headerRpid: widget.rpid,
                   colorScheme: colorScheme,
@@ -328,11 +334,87 @@ class _VideoReplyReplyPanelState extends State<VideoReplyReplyPanel>
     );
   }
 
+  /// 上游线程化展示入口：先把整层评论补全，再切到上游 ReplyTree 视图；
+  /// 已构建过则在上游线程化视图与当前（fork 树/flat）视图之间切换。
+  void _showThreadedReply() {
+    if (_data.replyTree.rawValue != null) {
+      _data
+        ..showReplyTree = !_data.showReplyTree
+        ..replyTree.refresh();
+      return;
+    }
+    if (_data.isEnd && _data.foldCard == null) {
+      _data.buildTree();
+    } else if (_data.inFetchReply) {
+      SmartDialog.showToast('正在拉取评论，请稍后');
+    } else {
+      if (_data.foldCard != null) {
+        _data.nextReplyRound();
+        return;
+      }
+      final count = _data.count.rawValue;
+      if (count != -1) {
+        final total = (count / 20).ceil();
+        final remain = total - (_data.page - 1);
+        if (remain < 5) {
+          _data.nextReplyRound();
+          return;
+        }
+      }
+      showConfirmDialog(
+        context: context,
+        title: const Text('是否加载全部评论以显示线程化评论？'),
+        content: const Text('这将消耗一定流量\n且可能导致IP或账号风控'),
+        onConfirm: _data.nextReplyRound,
+      );
+    }
+  }
+
+  /// 上游 ReplyTree 的线程化渲染（含折叠、删除/屏蔽占位、跳转父评论）。
+  Widget _buildThreadedReplyTree(ColorScheme colorScheme) {
+    final tree = _data.replyTree.value!;
+    final jumpIndex = controller.index.value;
+    return SuperSliverList.builder(
+      listController: controller.listController,
+      itemCount: tree.length + 1,
+      itemBuilder: (context, index) {
+        if (index == tree.length) {
+          return buildEndItem();
+        }
+
+        final node = tree[index];
+        final child = ReplyItemGrpc(
+          replyItem: node.reply,
+          replyLevel: 2,
+          upMid: _data.upMid,
+          onCheckReply: _data.onCheckReply,
+          needsDivider: false,
+          depth: node.depth,
+          reason: node.reason,
+          onReply: (reply) => _data.onReplyByTreeNode(index, reply),
+          onDelete: (reply, _) =>
+              _data.onRemoveByTreeNode(index, reply),
+          collapsed: node.collapsed,
+          toggleCollapse: node.isLeaf
+              ? null
+              : () => _data.toggleCollapseTree(index),
+          onScrollLeft: node.depth > 0
+              ? () => _data.setIndexByTreeNode(index, node.parent)
+              : null,
+        );
+        if (jumpIndex == index) {
+          return controller.colorAnimWrapper(colorScheme, child);
+        }
+        return child;
+      },
+    );
+  }
+
   Widget _sortWidget(ColorScheme colorScheme, {required bool hide}) {
     if (hide) {
       return const SliverToBoxAdapter();
     }
-    final tree = Pref.replyTreeEnabled;
+    final tree = Pref.replyTreeEnabled && !_showUpstreamTree;
     // 树模式下文本右移到与 depth-0 回复内容对齐（indentAt(1)=base），避开 x=29 主引导线；flat 模式保持原 x=12
     final leftPad = tree
         ? (MediaQuery.sizeOf(context).width <= 640 ? 40.0 : 44.0)
@@ -340,7 +422,7 @@ class _VideoReplyReplyPanelState extends State<VideoReplyReplyPanel>
     final padding = Padding(
       padding: EdgeInsets.fromLTRB(leftPad, 2.5, 6, 2.5),
       child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        spacing: 6,
         children: [
           Obx(() {
             // 子面板展示的是一个子树，而 B站 不提供子树总数；
@@ -376,6 +458,35 @@ class _VideoReplyReplyPanelState extends State<VideoReplyReplyPanel>
                   )
                 : const SizedBox.shrink();
           }),
+          if (widget.owner == null) ...[
+            IconButton(
+              visualDensity: .compact,
+              onPressed: _showThreadedReply,
+              icon: const Icon(Icons.view_comfortable_outlined, size: 22),
+              color: colorScheme.outline,
+              tooltip: '线程化展示',
+            ),
+            Expanded(
+              child: Obx(
+                () {
+                  final progress = _data.progress.value;
+                  if (_data.replyTree.rawValue != null ||
+                      progress == 0.0 ||
+                      progress == 1.0) {
+                    return const SizedBox.shrink();
+                  }
+                  return LinearProgressIndicator(
+                    // ignore: deprecated_member_use
+                    year2023: true,
+                    borderRadius: const .all(.circular(4)),
+                    value: progress,
+                    stopIndicatorColor: Colors.transparent,
+                  );
+                },
+              ),
+            ),
+          ] else
+            const Spacer(),
           TextButton.icon(
             style: Style.buttonStyle,
             onPressed: _data.queryBySort,
@@ -425,6 +536,9 @@ class _VideoReplyReplyPanelState extends State<VideoReplyReplyPanel>
   }
 
   Widget _buildReplyList(ColorScheme colorScheme, List<ReplyInfo> response) {
+    if (_showUpstreamTree) {
+      return _buildThreadedReplyTree(colorScheme);
+    }
     final availableWidth = MediaQuery.sizeOf(context).width;
     final indent = ReplyTreeIndent(base: availableWidth <= 640 ? 40 : 44);
     final treeMaxDepth = Pref.replyTreeMaxDepth;
