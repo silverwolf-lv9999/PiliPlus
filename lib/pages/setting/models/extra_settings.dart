@@ -15,7 +15,6 @@ import 'package:PiliPlus/pages/common/slide/common_slide_page.dart';
 import 'package:PiliPlus/pages/home/controller.dart';
 import 'package:PiliPlus/pages/setting/models/breeze_settings.dart';
 import 'package:PiliPlus/pages/setting/models/model.dart';
-import 'package:PiliPlus/pages/setting/widgets/select_dialog.dart';
 import 'package:PiliPlus/pages/setting/widgets/slider_dialog.dart';
 import 'package:PiliPlus/services/download/download_service.dart';
 import 'package:PiliPlus/utils/accounts.dart';
@@ -92,23 +91,6 @@ List<SettingsModel> get extraSettings => [
     onSelected: (value, setState) => GStorage.setting
         .put(SettingBoxKey.pgcSkipType, value.index)
         .whenComplete(setState),
-  ),
-  const SwitchModel(
-    title: '树状显示评论回复',
-    subtitle: '根据回复关系整理楼中楼，按层级缩进显示，支持折叠',
-    leading: Icon(Icons.account_tree_outlined),
-    setKey: SettingBoxKey.replyTreeEnabled,
-    defaultVal: true,
-  ),
-  NormalModel(
-    title: '树状评论最大深度',
-    subtitle: '超过此深度的回复将显示"继续此讨论串"',
-    leading: const Icon(Icons.format_indent_increase),
-    getTrailing: (theme) => Text(
-      '${Pref.replyTreeMaxDepth}层',
-      style: theme.textTheme.titleSmall,
-    ),
-    onTap: _showReplyTreeDepthDialog,
   ),
   const SwitchModel(
     title: '禁用 SSL 证书验证',
@@ -632,27 +614,4 @@ void _showCacheDialog(BuildContext context, VoidCallback setState) {
       ],
     ),
   );
-}
-
-Future<void> _showReplyTreeDepthDialog(
-  BuildContext context,
-  VoidCallback setState,
-) async {
-  final res = await showDialog<int>(
-    context: context,
-    builder: (context) => SelectDialog<int>(
-      title: '树状评论最大深度',
-      value: Pref.replyTreeMaxDepth,
-      values: const [
-        (2, '2层'),
-        (3, '3层'),
-        (4, '4层'),
-        (5, '5层'),
-      ],
-    ),
-  );
-  if (res != null) {
-    await GStorage.setting.put(SettingBoxKey.replyTreeMaxDepth, res);
-    setState();
-  }
 }

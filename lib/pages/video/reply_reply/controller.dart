@@ -68,11 +68,11 @@ class VideoReplyReplyController extends ReplyController
 
   /// 树输入：有效 flat（保留被屏蔽 + 合成缺失父）+ suppressed 映射
   ({List<ReplyInfo> flat, Map<Int64, ReplySuppressReason> suppressed})
-      get treeInput => buildTreeInput(
-            replies: subtreeData,
-            removed: _removedReplies,
-            rootId: Int64(rpid),
-          );
+  get treeInput => buildTreeInput(
+    replies: subtreeData,
+    removed: _removedReplies,
+    rootId: Int64(rpid),
+  );
 
   /// 已收集的被屏蔽评论（rpid → ReplyInfo），供子面板继承
   Map<Int64, ReplyInfo> get blockedReplies => _removedReplies;
@@ -257,14 +257,19 @@ class VideoReplyReplyController extends ReplyController
 
   @override
   Future<void> onRefresh() async {
-    // 刷新会重新取第一页：上一次 load-more 的失败信息已过期，
-    // 继续留着会让哨兵行一直显示旧错误并挡住自动翻页
+    if (showReplyTree) return;
+    cancelThreadedFetch();
+    if (_inflightReply case final pending?) {
+      await pending;
+      if (isClosed || showReplyTree) return;
+      cancelThreadedFetch();
+    }
+    // 刷新后的列表不再对应旧的线程树或定位下标。
+    replyTree.value = null;
+    index.value = null;
+    progress.value = 0;
     loadMoreError.value = null;
-    // 刷新前清空上一轮收集的被屏蔽评论，请求返回后 detailList 重新收集
     _removedReplies.clear();
-    if (showReplyTree) return Future.syncValue(null);
-    if (_inflightReply != null) await _inflightReply;
-    _cancelReplyTimer();
     // super 链（ReplyController → CommonListController）负责重置
     // nextOffset / cursorNext / subjectControl / page，并以 isRefresh=true 取数
     return super.onRefresh();
@@ -286,6 +291,7 @@ class VideoReplyReplyController extends ReplyController
 
   /// 正在补全本楼层（一次一页）时为 true
   final isCompletingFloor = false.obs;
+
   /// 已加载的楼层**唯一条数**（去重后，与 [count] 同量纲；便于 Obx 订阅）
   final floorLoaded = 0.obs;
   bool _completing = false;
@@ -443,9 +449,19 @@ class VideoReplyReplyController extends ReplyController
     _replyTimer = null;
   }
 
+  void cancelThreadedFetch() => _cancelReplyTimer();
+
   void nextReplyRound() {
-    _replyTimer = null;
-    if (Pref.replyTreeStyle != ReplyTreeStyle.upstream) return;
+    _cancelReplyTimer();
+    if (isClosed ||
+        Pref.replyTreeStyle != ReplyTreeStyle.upstream ||
+        _inflightReply != null) {
+      return;
+    }
+    if (isLoading) {
+      _createReplyTimer();
+      return;
+    }
     _inflightReply = _fetchNextReply();
   }
 
@@ -454,8 +470,10 @@ class VideoReplyReplyController extends ReplyController
   }
 
   Future<void> _fetchNextReply() async {
+    final previousFold = foldCard;
+    final previousOffset = nextOffset;
     try {
-      if (isEnd && foldCard != null) {
+      if (isEnd && previousFold != null) {
         await loadFoldList(toast: false);
       } else {
         await queryData(false);
@@ -463,12 +481,11 @@ class VideoReplyReplyController extends ReplyController
     } finally {
       _inflightReply = null;
     }
-    if (!isClosed) {
-      if (isEnd && foldCard == null) {
-        buildTree();
-      } else {
-        _createReplyTimer();
-      }
+    if (isClosed || Pref.replyTreeStyle != ReplyTreeStyle.upstream) return;
+    if (isEnd && foldCard == null) {
+      buildTree();
+    } else if (nextOffset != previousOffset || foldCard != previousFold) {
+      _createReplyTimer();
     }
   }
 
@@ -485,11 +502,8 @@ class VideoReplyReplyController extends ReplyController
 
   @override
   Future<void> onLoadMore() {
-    if (_replyTimer != null) {
-      assert(_inflightReply == null);
-      _cancelReplyTimer();
-      return _inflightReply = _fetchNextReply();
-    } else if (_inflightReply case final future?) {
+    if (_replyTimer != null) nextReplyRound();
+    if (_inflightReply case final future?) {
       return future;
     }
     return super.onLoadMore();
@@ -497,25 +511,27 @@ class VideoReplyReplyController extends ReplyController
 
   @override
   void queryBySort() {
-    if (showReplyTree) return;
+    if (showReplyTree || inFetchReply) return;
     super.queryBySort();
   }
 
-
-  bool showReplyTree = false;
   final replyTree = Rxn<ReplyTree>();
+
+  bool get showReplyTree =>
+      Pref.replyTreeStyle == ReplyTreeStyle.upstream &&
+      replyTree.rawValue != null;
 
   void buildTree() {
     if (Pref.replyTreeStyle != ReplyTreeStyle.upstream) return;
-    final data = loadingState.rawValue.data!;
-    if (data.isEmpty) return;
+    final data = loadingState.rawValue.data;
+    if (data == null || data.isEmpty) return;
     final seen = HashSet<Int64>();
-    data.retainWhere((i) => seen.add(i.id));
-    showReplyTree = true;
+    final uniqueReplies = data.where((reply) => seen.add(reply.id)).toList();
+    index.value = null;
     replyTree.value = ReplyTree.build(
-      data: data,
+      data: uniqueReplies,
       seen: seen,
-      rootId: firstFloor.rawValue?.id ?? data.first.root,
+      rootId: Int64(rpid),
       removed: _removedReplies,
       foldDepth: Pref.foldDepth,
     );

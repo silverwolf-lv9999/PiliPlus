@@ -345,7 +345,8 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
       // 预初始化失败/被跳过时播放器尚未就绪，此时 play() 为空转，
       // 会留下「封面已移除、播放器不渲染」的灰色死区；
       // 回退到初始化路径，保证一定可以播放
-      final notReady = !videoDetailController.videoState.value ||
+      final notReady =
+          !videoDetailController.videoState.value ||
           plPlayerController.videoController == null;
       if (notReady) {
         if (plPlayerController.processing) {
@@ -606,28 +607,27 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
 
   Widget _buildOverlayToolBar(BuildContext context) {
     _overlayContext = context;
-    final IconData icon;
-    final String playStat;
-    if (videoDetailController.playedTime == null) {
-      icon = Icons.play_arrow_rounded;
-      playStat = '立即';
-    } else if (plPlayerController!.isCompleted) {
-      icon = CustomIcons.replay_rounded;
-      playStat = '重新';
-    } else {
-      icon = Icons.play_arrow_rounded;
-      playStat = '继续';
-    }
-    final playBtn = Row(
-      spacing: 2,
-      mainAxisSize: .min,
-      children: [
-        Icon(icon, color: colorScheme.primary),
-        Text(
-          '$playStat播放',
-          style: TextStyle(color: colorScheme.primary),
-        ),
-      ],
+    final player = plPlayerController;
+    final hasProgress = videoDetailController.playedTime != null;
+    final isPlaying =
+        videoDetailController.autoPlay &&
+        videoDetailController.videoState.rawValue &&
+        player?.playerStatus.isPlaying == true;
+    final (icon, label) = switch ((
+      isPlaying,
+      hasProgress,
+      player?.isCompleted,
+    )) {
+      (true, _, _) => (Icons.pause_rounded, '暂停播放'),
+      (_, true, true) => (CustomIcons.replay_rounded, '重新播放'),
+      (_, true, _) => (Icons.play_arrow_rounded, '继续播放'),
+      _ => (Icons.play_arrow_rounded, '立即播放'),
+    };
+    final playBtn = TextButton.icon(
+      onPressed: _overlayPlay,
+      style: TextButton.styleFrom(foregroundColor: colorScheme.primary),
+      icon: Icon(icon),
+      label: Text(label),
     );
     return PlayerOverlayLayout(
       onPlay: _overlayPlay,
@@ -687,37 +687,17 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
     );
   }
 
-  /// 折叠态点击：唯一目标是「让视频可见且在播」。
-  /// 不能按 playedTime 分流——预初始化/有观看进度时 playedTime 可能已非 null，
-  /// 此时走 onDoubleTapCenter 会在封面背后开始播放（autoPlay 仍为 false，
-  /// 封面不消失、头部不展开），表现为「点不动 / 一直灰」。
+  /// 折叠态下仅在播放器就绪且已进入播放态时切换播放状态。
+  /// 有观看进度的预初始化视频仍需走 handlePlay，才能离开封面。
   void _overlayPlay() {
-    if (!videoDetailController.isFileSource) {
-      if (videoDetailController.isQuerying.value) {
-        if (kDebugMode) {
-          debugPrint('handlePlay: querying');
-        }
-        // 查询播放地址期间点击播放：记录意图，查询结束后自动继续
-        videoDetailController.pendingPlay = true;
-        return;
-      }
-      if (videoDetailController.videoUrl == null ||
-          videoDetailController.audioUrl == null) {
-        if (kDebugMode) {
-          debugPrint('handlePlay: videoUrl/audioUrl not initialized');
-        }
-        videoDetailController.pendingPlay = true;
-        videoDetailController.queryVideoUrl();
-        return;
-      }
-    }
-    final pl = plPlayerController ?? videoDetailController.plPlayerController;
-    if (!videoDetailController.autoPlay || !pl.playerStatus.isPlaying) {
-      // 未开始播放 / 暂停中 / 封面未移除（播放器在封面背后播放）：
-      // 走 handlePlay，保证同步 autoPlay、移除封面并真正播放
-      handlePlay();
+    final player = plPlayerController;
+    if (videoDetailController.autoPlay &&
+        videoDetailController.videoState.rawValue &&
+        player != null &&
+        player.videoController != null) {
+      player.onDoubleTapCenter();
     } else {
-      pl.onDoubleTapCenter();
+      handlePlay();
     }
   }
 
@@ -1489,7 +1469,8 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
   Widget _buildManualPlay() {
     // autoPlay 已置 true 但播放器尚未就绪（初始化失败/被跳过）时，
     // 保持封面与点击层，避免出现无法播放的灰色死区
-    final coverShow = !videoDetailController.autoPlay ||
+    final coverShow =
+        !videoDetailController.autoPlay ||
         !videoDetailController.videoState.value ||
         videoDetailController.plPlayerController.videoController == null;
     if (coverShow) {
@@ -1549,10 +1530,8 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
     final isFullScreen = this.isFullScreen;
 
     Widget? overlay;
-    // 未进入播放态（封面仍在）时不渲染折叠工具栏：
-    // 封面层本身带有点击层与返回/主页图标，再盖一层不透明 surface
-    // 会让整块视频区变成一块灰（预初始化完成但从未播放时的典型表现）
-    if (isPortrait && videoDetailController.autoPlay) {
+    // 折叠工具栏按实际布局决定是否显示，手动播放前同样需要播放入口。
+    if (isPortrait && !isFullScreen) {
       overlay = Builder(builder: _buildOverlayToolBar);
     } else {
       _clearOverlay();

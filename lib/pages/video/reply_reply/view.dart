@@ -131,27 +131,36 @@ class _VideoReplyReplyPanelState extends State<VideoReplyReplyPanel>
   VideoReplyReplyController get _data => widget.owner ?? controller;
 
   /// 「评论树样式」设置是否为「上游线程化」。
-  bool get _isUpstreamTreeStyle => Pref.replyTreeStyle == ReplyTreeStyle.upstream;
+  bool get _isUpstreamTreeStyle =>
+      Pref.replyTreeStyle == ReplyTreeStyle.upstream;
 
   /// 是否正在展示上游的线程化评论树（只用于顶层面板）。
   bool get _showUpstreamTree =>
       widget.owner == null &&
+      !isDialogue &&
       _isUpstreamTreeStyle &&
-      _data.showReplyTree &&
       _data.replyTree.value != null;
 
-  StreamSubscription? _replyTreeStyleSub;
+  bool get _useForkTree =>
+      !isDialogue && Pref.replyTreeEnabled && !_showUpstreamTree;
+
+  bool get _isRootCollapsed =>
+      controller.collapsedRpids.contains(Int64(widget.rpid)) && _useForkTree;
+
+  StreamSubscription? _replyTreeSettingsSub;
   bool _replyTreeStyleScheduled = false;
   bool _threadedReplyStarted = false;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final scrollSontroller = PrimaryScrollController.of(context);
+    final primaryController = widget.isNested
+        ? PrimaryScrollController.maybeOf(context)
+        : null;
     controller
       ..didChangeDependencies(context)
-      ..nestedController = scrollSontroller is ExtendedNestedScrollController
-          ? scrollSontroller
+      ..nestedController = primaryController is ExtendedNestedScrollController
+          ? primaryController
           : null;
   }
 
@@ -171,16 +180,22 @@ class _VideoReplyReplyPanelState extends State<VideoReplyReplyPanel>
       ),
       tag: _tag,
     );
-    if (widget.owner == null && !isDialogue) {
-      // 「评论树样式」设置变化时即时刷新（切回评论页按新设置渲染）
-      _replyTreeStyleSub = GStorage.setting.watch().listen((event) {
-        if (event.key != SettingBoxKey.replyTreeStyle) return;
-        _threadedReplyStarted = false;
-        if (mounted) setState(() {});
-        _scheduleReplyTreeStyleApply();
-      });
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _scheduleReplyTreeStyleApply();
+    if (!isDialogue) {
+      _replyTreeSettingsSub = GStorage.setting.watch().listen((event) {
+        if (!mounted) return;
+        switch (event.key) {
+          case SettingBoxKey.replyTreeStyle:
+            if (widget.owner != null) return;
+            _threadedReplyStarted = false;
+            controller.index.value = null;
+            if (!_isUpstreamTreeStyle) controller.cancelThreadedFetch();
+          case SettingBoxKey.replyTreeEnabled:
+          case SettingBoxKey.replyTreeMaxDepth:
+            controller.index.value = null;
+          default:
+            return;
+        }
+        setState(() {});
       });
     }
   }
@@ -191,7 +206,7 @@ class _VideoReplyReplyPanelState extends State<VideoReplyReplyPanel>
     if (widget.owner != null) {
       widget.owner!.cancelFloorCompletion();
     }
-    _replyTreeStyleSub?.cancel();
+    _replyTreeSettingsSub?.cancel();
     Get.delete<VideoReplyReplyController>(tag: _tag);
     super.dispose();
   }
@@ -252,24 +267,8 @@ class _VideoReplyReplyPanelState extends State<VideoReplyReplyPanel>
         physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
           if (!isDialogue) ...[
-            Obx(() {
-              final firstFloor =
-                  widget.firstFloor ?? controller.firstFloor.value;
-              if (firstFloor == null) {
-                return const SliverToBoxAdapter();
-              }
-              return _header(theme, firstFloor);
-            }),
-            Obx(() {
-              // 整树折叠时不显示分隔行
-              controller.collapsedRpids.length;
-              return _sortWidget(
-                theme.colorScheme,
-                hide: Pref.replyTreeEnabled &&
-                    !_showUpstreamTree &&
-                    controller.collapsedRpids.contains(Int64(widget.rpid)),
-              );
-            }),
+            _buildRootSliver(),
+            Obx(() => _sortWidget(theme.colorScheme, hide: _isRootCollapsed)),
           ],
           if (widget.owner != null)
             SliverToBoxAdapter(
@@ -307,13 +306,7 @@ class _VideoReplyReplyPanelState extends State<VideoReplyReplyPanel>
             () {
               final state = _data.loadingState.value;
               _scheduleReplyTreeStyleApply();
-              // 订阅折叠状态变化，避免嵌套 Obx 导致生命周期冲突
-              controller.collapsedRpids.length;
-              // 整树折叠：不渲染任何树行（上游线程化视图不受 fork 根折叠影响）
-              if (!isDialogue &&
-                  Pref.replyTreeEnabled &&
-                  !_showUpstreamTree &&
-                  controller.collapsedRpids.contains(Int64(widget.rpid))) {
+              if (!isDialogue && _isRootCollapsed) {
                 return const SliverToBoxAdapter();
               }
               return _buildBody(theme.colorScheme, state);
@@ -322,6 +315,15 @@ class _VideoReplyReplyPanelState extends State<VideoReplyReplyPanel>
         ],
       ),
     );
+  }
+
+  Widget _buildRootSliver() {
+    // 从列表带入的首评是普通 widget 数据，不能让只读取它的 Obx 构建 sliver。
+    if (widget.firstFloor case final root?) return _header(theme, root);
+    return Obx(() {
+      final root = controller.firstFloor.value;
+      return root == null ? const SliverToBoxAdapter() : _header(theme, root);
+    });
   }
 
   Widget _header(ThemeData theme, ReplyInfo firstFloor) {
@@ -337,16 +339,9 @@ class _VideoReplyReplyPanelState extends State<VideoReplyReplyPanel>
     return SliverMainAxisGroup(
       slivers: [
         SliverToBoxAdapter(
-          child: Pref.replyTreeEnabled && !_showUpstreamTree
-              ? _HeaderGuide(
-                  headerRpid: widget.rpid,
-                  colorScheme: colorScheme,
-                  collapsedRpids: controller.collapsedRpids,
-                  onToggleCollapse: controller.toggleCollapse,
-                  hoveredLine: controller.hoveredLine,
-                  child: replyItem,
-                )
-              : replyItem,
+          child: widget.owner == null && _isUpstreamTreeStyle
+              ? Obx(() => _buildRootItem(colorScheme, replyItem))
+              : _buildRootItem(colorScheme, replyItem),
         ),
         SliverToBoxAdapter(
           child: Divider(
@@ -359,17 +354,22 @@ class _VideoReplyReplyPanelState extends State<VideoReplyReplyPanel>
     );
   }
 
+  Widget _buildRootItem(ColorScheme colorScheme, Widget replyItem) {
+    final showUpstreamTree = _showUpstreamTree;
+    if (showUpstreamTree || !Pref.replyTreeEnabled) return replyItem;
+    return _HeaderGuide(
+      headerRpid: widget.rpid,
+      colorScheme: colorScheme,
+      collapsedRpids: controller.collapsedRpids,
+      onToggleCollapse: controller.toggleCollapse,
+      hoveredLine: controller.hoveredLine,
+      child: replyItem,
+    );
+  }
+
   /// 「评论树样式」= 上游线程化时自动进入线程化视图（原按钮触发逻辑改由设置驱动）：
   /// 先把整层评论补全，再展示上游 ReplyTree 视图。
   void _startThreadedReply() {
-    if (_data.replyTree.rawValue != null) {
-      if (!_data.showReplyTree) {
-        _data
-          ..showReplyTree = true
-          ..replyTree.refresh();
-      }
-      return;
-    }
     if (_data.isEnd && _data.foldCard == null) {
       _data.buildTree();
     } else if (_data.inFetchReply) {
@@ -398,7 +398,13 @@ class _VideoReplyReplyPanelState extends State<VideoReplyReplyPanel>
   }
 
   void _scheduleReplyTreeStyleApply() {
-    if (_replyTreeStyleScheduled) return;
+    if (widget.owner != null ||
+        isDialogue ||
+        !_isUpstreamTreeStyle ||
+        _replyTreeStyleScheduled ||
+        _threadedReplyStarted) {
+      return;
+    }
     _replyTreeStyleScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _replyTreeStyleScheduled = false;
@@ -409,28 +415,16 @@ class _VideoReplyReplyPanelState extends State<VideoReplyReplyPanel>
 
   /// 按「评论树样式」设置应用视图：我的评论树（fork）/ 上游线程化。
   void _applyReplyTreeStyle() {
-    if (widget.owner != null || isDialogue) return;
-    if (Pref.replyTreeStyle == ReplyTreeStyle.upstream) {
-      if (_data.replyTree.value != null) {
-        if (!_data.showReplyTree) {
-          _data
-            ..showReplyTree = true
-            ..replyTree.refresh();
-        }
-        return;
-      }
-      if (_threadedReplyStarted) return;
-      if (_data.loadingState.value is! Success) return;
-      _threadedReplyStarted = true;
-      _startThreadedReply();
+    if (widget.owner != null ||
+        isDialogue ||
+        !_isUpstreamTreeStyle ||
+        _threadedReplyStarted ||
+        _data.replyTree.rawValue != null ||
+        _data.loadingState.rawValue is! Success) {
       return;
     }
-    _threadedReplyStarted = false;
-    if (_data.showReplyTree) {
-      _data
-        ..showReplyTree = false
-        ..replyTree.refresh();
-    }
+    _threadedReplyStarted = true;
+    _startThreadedReply();
   }
 
   /// 上游 ReplyTree 的线程化渲染（含折叠、删除/屏蔽占位、跳转父评论）。
@@ -455,8 +449,7 @@ class _VideoReplyReplyPanelState extends State<VideoReplyReplyPanel>
           depth: node.depth,
           reason: node.reason,
           onReply: (reply) => _data.onReplyByTreeNode(index, reply),
-          onDelete: (reply, _) =>
-              _data.onRemoveByTreeNode(index, reply),
+          onDelete: (reply, _) => _data.onRemoveByTreeNode(index, reply),
           collapsed: node.collapsed,
           toggleCollapse: node.isLeaf
               ? null
@@ -477,7 +470,7 @@ class _VideoReplyReplyPanelState extends State<VideoReplyReplyPanel>
     if (hide) {
       return const SliverToBoxAdapter();
     }
-    final tree = Pref.replyTreeEnabled && !_showUpstreamTree;
+    final tree = _useForkTree;
     // 树模式下文本右移到与 depth-0 回复内容对齐（indentAt(1)=base），避开 x=29 主引导线；flat 模式保持原 x=12
     final leftPad = tree
         ? (MediaQuery.sizeOf(context).width <= 640 ? 40.0 : 44.0)
@@ -543,17 +536,18 @@ class _VideoReplyReplyPanelState extends State<VideoReplyReplyPanel>
             )
           else
             const Spacer(),
-          TextButton.icon(
-            style: Style.buttonStyle,
-            onPressed: _data.queryBySort,
-            icon: Icon(Icons.sort, size: 16, color: colorScheme.secondary),
-            label: Obx(
-              () => Text(
-                _data.sortType.value.label,
-                style: TextStyle(fontSize: 13, color: colorScheme.secondary),
+          if (widget.owner == null && !_isUpstreamTreeStyle)
+            TextButton.icon(
+              style: Style.buttonStyle,
+              onPressed: _data.queryBySort,
+              icon: Icon(Icons.sort, size: 16, color: colorScheme.secondary),
+              label: Obx(
+                () => Text(
+                  _data.sortType.value.label,
+                  style: TextStyle(fontSize: 13, color: colorScheme.secondary),
+                ),
               ),
             ),
-          ),
         ],
       ),
     );
@@ -583,7 +577,7 @@ class _VideoReplyReplyPanelState extends State<VideoReplyReplyPanel>
           child: VideoReplySkeleton(),
         ),
       ),
-      Success(:final response!) => _buildReplyList(colorScheme, response),
+      Success() => _buildReplyList(colorScheme),
       Error(:final errMsg) => HttpError(
         errMsg: errMsg,
         onReload: _data.onReload,
@@ -591,7 +585,7 @@ class _VideoReplyReplyPanelState extends State<VideoReplyReplyPanel>
     };
   }
 
-  Widget _buildReplyList(ColorScheme colorScheme, List<ReplyInfo> response) {
+  Widget _buildReplyList(ColorScheme colorScheme) {
     if (_showUpstreamTree) {
       return _buildThreadedReplyTree(colorScheme);
     }
@@ -602,11 +596,11 @@ class _VideoReplyReplyPanelState extends State<VideoReplyReplyPanel>
     // 子面板只显示以本面板 rpid 为根的子树；普通面板显示整层。
     // 注意这一份 list 只用于渲染，不能用来索引 —— 见下面的 dataIndexOf。
     final list = controller.subtreeData;
-    final useTree = !isDialogue && Pref.replyTreeEnabled;
+    final useTree = _useForkTree;
     // 树输入：有效 flat（保留被屏蔽 + 合成缺失父）+ suppressed 映射
     final input = controller.treeInput;
-    final wholeTreeCollapsed = useTree &&
-        controller.collapsedRpids.contains(Int64(widget.rpid));
+    final wholeTreeCollapsed =
+        useTree && controller.collapsedRpids.contains(Int64(widget.rpid));
     // flatIndex 会被 view 的 onDelete/onReply 用于索引 _data 的列表；
     // 子面板渲染用的 flat 是子树派生的子集，顺序与下标都不同，必须映射回真实下标。
     final dataIndexOf = widget.owner != null
@@ -910,8 +904,8 @@ class _TreeRowState extends State<_TreeRow> {
         continue;
       }
       if ((dx - _lineX(k)).abs() > _hitHalf) continue;
-      final last = widget.row.lastAtLevel.isNotEmpty &&
-          widget.row.lastAtLevel[k];
+      final last =
+          widget.row.lastAtLevel.isNotEmpty && widget.row.lastAtLevel[k];
       final yEnd = last ? (k == d ? aY - arcR : aY) : double.infinity;
       if (dy <= yEnd) return k;
     }
@@ -1319,8 +1313,9 @@ class _HeaderGuideState extends State<_HeaderGuide> {
             painter: HeaderGuidePainter(
               color: widget.colorScheme.outline.withValues(alpha: 0.3),
               highlightColor: widget.colorScheme.primary,
-              collapsed:
-                  widget.collapsedRpids.contains(Int64(widget.headerRpid)),
+              collapsed: widget.collapsedRpids.contains(
+                Int64(widget.headerRpid),
+              ),
               hovered: widget.hoveredLine.value == Int64(widget.headerRpid),
             ),
             child: widget.child,
@@ -1404,8 +1399,7 @@ class _SortStripGuideState extends State<_SortStripGuide> {
             painter: SingleVerticalPainter(
               color: widget.colorScheme.outline.withValues(alpha: 0.3),
               highlightColor: widget.colorScheme.primary,
-              hovered:
-                  widget.hoveredLine.value == Int64(widget.headerRpid),
+              hovered: widget.hoveredLine.value == Int64(widget.headerRpid),
               x: ReplyTreeGuidePainter.avatarCenter,
             ),
             child: widget.child,
@@ -1511,7 +1505,11 @@ class ReplyTreeGuidePainter extends CustomPainter {
     const by = buttonY;
     const double buttonTop = by - buttonRadius;
     if (collapsed) {
-      canvas.drawLine(Offset(x, avatarY + avatarRadius), Offset(x, buttonTop), p);
+      canvas.drawLine(
+        Offset(x, avatarY + avatarRadius),
+        Offset(x, buttonTop),
+        p,
+      );
       paintTreeCollapseButton(
         canvas,
         Offset(x, by),
@@ -1597,7 +1595,8 @@ class HeaderGuidePainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     const x = ReplyTreeGuidePainter.avatarCenter;
-    const top = ReplyTreeGuidePainter.avatarY + ReplyTreeGuidePainter.avatarRadius;
+    const top =
+        ReplyTreeGuidePainter.avatarY + ReplyTreeGuidePainter.avatarRadius;
     const by = top + 16;
     // 线在按钮圆处断开，避免穿过 ⊖/⊕ 圆圈造成符号混淆
     const buttonTop = by - ReplyTreeGuidePainter.buttonRadius;
@@ -1657,6 +1656,7 @@ class SingleVerticalPainter extends CustomPainter {
         ..strokeCap = StrokeCap.butt,
     );
   }
+
   @override
   bool shouldRepaint(covariant SingleVerticalPainter old) =>
       old.color != color ||

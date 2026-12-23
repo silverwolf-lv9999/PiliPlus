@@ -5,6 +5,7 @@ import 'package:PiliPlus/grpc/reply.dart';
 import 'package:PiliPlus/models/common/reply/reply_sort_type.dart';
 import 'package:PiliPlus/models/common/reply/reply_tree_style.dart';
 import 'package:PiliPlus/pages/setting/models/model.dart';
+import 'package:PiliPlus/pages/setting/widgets/select_dialog.dart';
 import 'package:PiliPlus/pages/setting/widgets/slider_dialog.dart';
 import 'package:PiliPlus/pages/video/reply/widgets/reply_item_grpc.dart';
 import 'package:PiliPlus/utils/storage.dart';
@@ -97,12 +98,6 @@ List<SettingsModel> get replySettings => [
       ReplyGrpc.enableFilter = value.pattern.isNotEmpty;
     },
   ),
-  NormalModel(
-    title: '线程式评论折叠阈值',
-    getSubtitle: () => '当前：「${Pref.foldDepth}」，0为不折叠',
-    leading: const Icon(Icons.compress),
-    onTap: _showReplyDepthDialog,
-  ),
   PopupModel(
     title: '评论树样式',
     leading: const Icon(Icons.account_tree_outlined),
@@ -111,6 +106,29 @@ List<SettingsModel> get replySettings => [
     onSelected: (value, setState) => GStorage.setting
         .put(SettingBoxKey.replyTreeStyle, value.index)
         .whenComplete(setState),
+  ),
+  const SwitchModel(
+    title: '树状显示评论回复',
+    subtitle: '用于「我的评论树」，关闭后按列表显示',
+    leading: Icon(Icons.account_tree_outlined),
+    setKey: SettingBoxKey.replyTreeEnabled,
+    defaultVal: true,
+  ),
+  NormalModel(
+    title: '树状评论最大深度',
+    subtitle: '用于「我的评论树」，超过此深度显示「继续此讨论串」',
+    leading: const Icon(Icons.format_indent_increase),
+    getTrailing: (theme) => Text(
+      '${Pref.replyTreeMaxDepth}层',
+      style: theme.textTheme.titleSmall,
+    ),
+    onTap: _showReplyTreeDepthDialog,
+  ),
+  NormalModel(
+    title: '线程式评论折叠阈值',
+    getSubtitle: () => '用于「上游线程化」，当前 ${Pref.foldDepth}，0 为不折叠',
+    leading: const Icon(Icons.compress),
+    onTap: _showReplyDepthDialog,
   ),
   SwitchModel(
     title: '评论区搜索关键词',
@@ -268,6 +286,29 @@ Future<void> _showReplyDepthDialog(
   );
   if (res != null) {
     GStorage.setting.put(SettingBoxKey.foldDepth, res.toInt());
+    setState();
+  }
+}
+
+Future<void> _showReplyTreeDepthDialog(
+  BuildContext context,
+  VoidCallback setState,
+) async {
+  final res = await showDialog<int>(
+    context: context,
+    builder: (context) => SelectDialog<int>(
+      title: '树状评论最大深度',
+      value: Pref.replyTreeMaxDepth,
+      values: const [
+        (2, '2层'),
+        (3, '3层'),
+        (4, '4层'),
+        (5, '5层'),
+      ],
+    ),
+  );
+  if (res != null) {
+    await GStorage.setting.put(SettingBoxKey.replyTreeMaxDepth, res);
     setState();
   }
 }
