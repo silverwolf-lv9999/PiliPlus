@@ -90,6 +90,7 @@ abstract final class SettingBoxKey {
       replyLengthLimit = 'replyLengthLimit',
       replyTreeEnabled = 'replyTreeEnabled',
       replyTreeMaxDepth = 'replyTreeMaxDepth',
+      replyTreeStyle = 'replyTreeStyle',
       showArgueMsg = 'showArgueMsg',
       reverseFromFirst = 'reverseFromFirst',
       badCertificateCallback = 'badCertificateCallback',

@@ -16,6 +16,7 @@ import 'package:PiliPlus/common/widgets/view_safe_area.dart';
 import 'package:PiliPlus/grpc/bilibili/main/community/reply/v1.pb.dart'
     show ReplyInfo;
 import 'package:PiliPlus/http/loading_state.dart';
+import 'package:PiliPlus/models/common/reply/reply_tree_style.dart';
 import 'package:PiliPlus/pages/common/reply/reply_footer_mixin.dart';
 import 'package:PiliPlus/pages/common/slide/common_slide_page.dart';
 import 'package:PiliPlus/pages/video/reply/widgets/reply_item_grpc.dart';
@@ -25,6 +26,8 @@ import 'package:PiliPlus/utils/app_scheme.dart';
 import 'package:PiliPlus/utils/extension/widget_ext.dart';
 import 'package:PiliPlus/utils/feed_back.dart';
 import 'package:PiliPlus/utils/num_utils.dart';
+import 'package:PiliPlus/utils/storage.dart';
+import 'package:PiliPlus/utils/storage_key.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:PiliPlus/utils/utils.dart';
 import 'package:extended_nested_scroll_view/extended_nested_scroll_view.dart';
@@ -127,11 +130,19 @@ class _VideoReplyReplyPanelState extends State<VideoReplyReplyPanel>
   /// 数据与动作的来源：子面板用父控制器，普通面板用自己。
   VideoReplyReplyController get _data => widget.owner ?? controller;
 
+  /// 「评论树样式」设置是否为「上游线程化」。
+  bool get _isUpstreamTreeStyle => Pref.replyTreeStyle == ReplyTreeStyle.upstream;
+
   /// 是否正在展示上游的线程化评论树（只用于顶层面板）。
   bool get _showUpstreamTree =>
       widget.owner == null &&
+      _isUpstreamTreeStyle &&
       _data.showReplyTree &&
       _data.replyTree.value != null;
+
+  StreamSubscription? _replyTreeStyleSub;
+  bool _replyTreeStyleScheduled = false;
+  bool _threadedReplyStarted = false;
 
   @override
   void didChangeDependencies() {
@@ -160,6 +171,18 @@ class _VideoReplyReplyPanelState extends State<VideoReplyReplyPanel>
       ),
       tag: _tag,
     );
+    if (widget.owner == null && !isDialogue) {
+      // 「评论树样式」设置变化时即时刷新（切回评论页按新设置渲染）
+      _replyTreeStyleSub = GStorage.setting.watch().listen((event) {
+        if (event.key != SettingBoxKey.replyTreeStyle) return;
+        _threadedReplyStarted = false;
+        if (mounted) setState(() {});
+        _scheduleReplyTreeStyleApply();
+      });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _scheduleReplyTreeStyleApply();
+      });
+    }
   }
 
   @override
@@ -168,6 +191,7 @@ class _VideoReplyReplyPanelState extends State<VideoReplyReplyPanel>
     if (widget.owner != null) {
       widget.owner!.cancelFloorCompletion();
     }
+    _replyTreeStyleSub?.cancel();
     Get.delete<VideoReplyReplyController>(tag: _tag);
     super.dispose();
   }
@@ -282,6 +306,7 @@ class _VideoReplyReplyPanelState extends State<VideoReplyReplyPanel>
           Obx(
             () {
               final state = _data.loadingState.value;
+              _scheduleReplyTreeStyleApply();
               // 订阅折叠状态变化，避免嵌套 Obx 导致生命周期冲突
               controller.collapsedRpids.length;
               // 整树折叠：不渲染任何树行（上游线程化视图不受 fork 根折叠影响）
@@ -334,19 +359,21 @@ class _VideoReplyReplyPanelState extends State<VideoReplyReplyPanel>
     );
   }
 
-  /// 上游线程化展示入口：先把整层评论补全，再切到上游 ReplyTree 视图；
-  /// 已构建过则在「上游线程化视图」与「我的评论树（fork 树/flat）」之间来回切换。
-  void _showThreadedReply() {
+  /// 「评论树样式」= 上游线程化时自动进入线程化视图（原按钮触发逻辑改由设置驱动）：
+  /// 先把整层评论补全，再展示上游 ReplyTree 视图。
+  void _startThreadedReply() {
     if (_data.replyTree.rawValue != null) {
-      _data
-        ..showReplyTree = !_data.showReplyTree
-        ..replyTree.refresh();
+      if (!_data.showReplyTree) {
+        _data
+          ..showReplyTree = true
+          ..replyTree.refresh();
+      }
       return;
     }
     if (_data.isEnd && _data.foldCard == null) {
       _data.buildTree();
     } else if (_data.inFetchReply) {
-      SmartDialog.showToast('正在拉取评论，请稍后');
+      // 已在拉取，等 _fetchNextReply 完成后会自动 buildTree
     } else {
       if (_data.foldCard != null) {
         _data.nextReplyRound();
@@ -367,6 +394,42 @@ class _VideoReplyReplyPanelState extends State<VideoReplyReplyPanel>
         content: const Text('这将消耗一定流量\n且可能导致IP或账号风控'),
         onConfirm: _data.nextReplyRound,
       );
+    }
+  }
+
+  void _scheduleReplyTreeStyleApply() {
+    if (_replyTreeStyleScheduled) return;
+    _replyTreeStyleScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _replyTreeStyleScheduled = false;
+      if (!mounted) return;
+      _applyReplyTreeStyle();
+    });
+  }
+
+  /// 按「评论树样式」设置应用视图：我的评论树（fork）/ 上游线程化。
+  void _applyReplyTreeStyle() {
+    if (widget.owner != null || isDialogue) return;
+    if (Pref.replyTreeStyle == ReplyTreeStyle.upstream) {
+      if (_data.replyTree.value != null) {
+        if (!_data.showReplyTree) {
+          _data
+            ..showReplyTree = true
+            ..replyTree.refresh();
+        }
+        return;
+      }
+      if (_threadedReplyStarted) return;
+      if (_data.loadingState.value is! Success) return;
+      _threadedReplyStarted = true;
+      _startThreadedReply();
+      return;
+    }
+    _threadedReplyStarted = false;
+    if (_data.showReplyTree) {
+      _data
+        ..showReplyTree = false
+        ..replyTree.refresh();
     }
   }
 
@@ -458,37 +521,7 @@ class _VideoReplyReplyPanelState extends State<VideoReplyReplyPanel>
                   )
                 : const SizedBox.shrink();
           }),
-          if (widget.owner == null) ...[
-            Obx(() {
-              final upstream = _showUpstreamTree;
-              final color = upstream
-                  ? colorScheme.primary
-                  : colorScheme.outline;
-              return Tooltip(
-                message: upstream
-                    ? '切回我的评论树'
-                    : '切换到上游线程化展示（需加载全部评论）',
-                child: TextButton.icon(
-                  style: Style.buttonStyle.copyWith(
-                    padding: const WidgetStatePropertyAll(
-                      EdgeInsets.symmetric(horizontal: 4),
-                    ),
-                  ),
-                  onPressed: _showThreadedReply,
-                  icon: Icon(
-                    upstream
-                        ? Icons.account_tree_outlined
-                        : Icons.view_comfortable_outlined,
-                    size: 18,
-                    color: color,
-                  ),
-                  label: Text(
-                    upstream ? '我的评论树' : '线程化',
-                    style: TextStyle(fontSize: 13, color: color),
-                  ),
-                ),
-              );
-            }),
+          if (widget.owner == null && _isUpstreamTreeStyle)
             Expanded(
               child: Obx(
                 () {
@@ -507,8 +540,8 @@ class _VideoReplyReplyPanelState extends State<VideoReplyReplyPanel>
                   );
                 },
               ),
-            ),
-          ] else
+            )
+          else
             const Spacer(),
           TextButton.icon(
             style: Style.buttonStyle,

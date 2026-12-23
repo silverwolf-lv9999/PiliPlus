@@ -15,6 +15,7 @@ import 'package:PiliPlus/models/common/msg/msg_unread_type.dart';
 import 'package:PiliPlus/models/common/nav_bar_config.dart';
 import 'package:PiliPlus/models/common/rcmd_source.dart';
 import 'package:PiliPlus/models/common/reply/reply_sort_type.dart';
+import 'package:PiliPlus/models/common/reply/reply_tree_style.dart';
 import 'package:PiliPlus/models/common/sponsor_block/segment_type.dart';
 import 'package:PiliPlus/models/common/sponsor_block/skip_type.dart';
 import 'package:PiliPlus/models/common/super_chat_type.dart';
@@ -414,6 +415,12 @@ abstract final class Pref {
 
   static int get replyTreeMaxDepth =>
       _setting.get(SettingBoxKey.replyTreeMaxDepth, defaultValue: 3);
+
+  static ReplyTreeStyle get replyTreeStyle =>
+      ReplyTreeStyle.values[_setting.get(
+        SettingBoxKey.replyTreeStyle,
+        defaultValue: ReplyTreeStyle.fork.index,
+      )];
 
   static bool get alwaysExpandIntroPanel =>
       _setting.get(SettingBoxKey.alwaysExpandIntroPanel, defaultValue: false);

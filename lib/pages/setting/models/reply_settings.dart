@@ -3,6 +3,7 @@ import 'dart:io' show Platform;
 import 'package:PiliPlus/common/widgets/icon/custom_icons.dart';
 import 'package:PiliPlus/grpc/reply.dart';
 import 'package:PiliPlus/models/common/reply/reply_sort_type.dart';
+import 'package:PiliPlus/models/common/reply/reply_tree_style.dart';
 import 'package:PiliPlus/pages/setting/models/model.dart';
 import 'package:PiliPlus/pages/setting/widgets/slider_dialog.dart';
 import 'package:PiliPlus/pages/video/reply/widgets/reply_item_grpc.dart';
@@ -101,6 +102,15 @@ List<SettingsModel> get replySettings => [
     getSubtitle: () => '当前：「${Pref.foldDepth}」，0为不折叠',
     leading: const Icon(Icons.compress),
     onTap: _showReplyDepthDialog,
+  ),
+  PopupModel(
+    title: '评论树样式',
+    leading: const Icon(Icons.account_tree_outlined),
+    value: () => Pref.replyTreeStyle,
+    items: ReplyTreeStyle.values,
+    onSelected: (value, setState) => GStorage.setting
+        .put(SettingBoxKey.replyTreeStyle, value.index)
+        .whenComplete(setState),
   ),
   SwitchModel(
     title: '评论区搜索关键词',

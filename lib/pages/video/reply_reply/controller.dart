@@ -6,6 +6,7 @@ import 'package:PiliPlus/grpc/bilibili/main/community/reply/v1.pb.dart'
 import 'package:PiliPlus/grpc/reply.dart';
 import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/models/common/reply/reply_sort_type.dart';
+import 'package:PiliPlus/models/common/reply/reply_tree_style.dart';
 import 'package:PiliPlus/models_new/dynamic/dyn_mention/item.dart';
 import 'package:PiliPlus/pages/common/publish/publish_route.dart';
 import 'package:PiliPlus/pages/common/reply/fold/reply_fold_mixin.dart';
@@ -444,6 +445,7 @@ class VideoReplyReplyController extends ReplyController
 
   void nextReplyRound() {
     _replyTimer = null;
+    if (Pref.replyTreeStyle != ReplyTreeStyle.upstream) return;
     _inflightReply = _fetchNextReply();
   }
 
@@ -504,6 +506,7 @@ class VideoReplyReplyController extends ReplyController
   final replyTree = Rxn<ReplyTree>();
 
   void buildTree() {
+    if (Pref.replyTreeStyle != ReplyTreeStyle.upstream) return;
     final data = loadingState.rawValue.data!;
     if (data.isEmpty) return;
     final seen = HashSet<Int64>();
