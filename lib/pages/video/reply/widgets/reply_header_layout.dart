@@ -36,7 +36,6 @@ const _kReplyAvatarSpacing = 12.0;
 const _kReplyUnameDx = kReplyAvatarSize + _kReplyAvatarSpacing;
 const kReplyGarbHeight = 38.0;
 const _kReplyGarbWidth = 80.0;
-const _kDynGarbC = BoxConstraints(maxHeight: kReplyGarbHeight);
 
 class ReplyHeaderLayout
     extends SlottedMultiChildRenderObjectWidget<_HeaderLayoutType, RenderBox> {
@@ -102,55 +101,72 @@ class _RenderReplyHeaderLayout extends RenderBox
   @override
   void performLayout() {
     final constraints = this.constraints;
-    final looseC = constraints.loosen();
     final maxWidth = constraints.maxWidth;
-    var remainWidth = maxWidth;
-
     final avatar = this.avatar..layout(_kReplyAvatarC);
-    setOffset(avatar, .zero);
 
     final garb = this.garb;
-    Size garbSize = .zero;
-    if (garb != null) {
-      garbSize = (garb..layout(_kDynGarbC, parentUsesSize: true)).size;
-      setOffset(
-        garb,
-        Offset(
-          maxWidth - garbSize.width,
-          (kReplyAvatarSize - garbSize.height) / 2,
-        ),
-      );
-
-      final fanNum = this.fanNum;
-      if (fanNum != null) {
-        final fanNumSize = (fanNum..layout(looseC, parentUsesSize: true)).size;
-        setOffset(
-          fanNum,
-          Offset(
-            maxWidth - fanNumSize.width,
-            (kReplyAvatarSize - fanNumSize.height) / 2,
-          ),
-        );
-      }
-
-      remainWidth -= math.min(_kReplyGarbWidth, garbSize.width);
-    }
+    final garbMaxWidth = math.min(
+      _kReplyGarbWidth,
+      math.max(0.0, maxWidth - _kReplyUnameDx),
+    );
+    final garbSize = garb == null
+        ? Size.zero
+        : (garb..layout(
+                BoxConstraints(
+                  maxWidth: garbMaxWidth,
+                  maxHeight: kReplyGarbHeight,
+                ),
+                parentUsesSize: true,
+              ))
+              .size;
+    final fanNum = garb == null ? null : this.fanNum;
+    final fanNumSize = fanNum == null
+        ? Size.zero
+        : (fanNum..layout(
+                BoxConstraints.loose(garbSize),
+                parentUsesSize: true,
+              ))
+              .size;
 
     final uname = this.uname;
-    final unameC = BoxConstraints(maxWidth: remainWidth - _kReplyUnameDx);
-    final unameSize = (uname..layout(unameC, parentUsesSize: true)).size;
     final ctime = this.ctime;
-    final ctimeSize = (ctime..layout(unameC, parentUsesSize: true)).size;
+    final userInfoConstraints = BoxConstraints(
+      maxWidth: math.max(0.0, maxWidth - _kReplyUnameDx - garbSize.width),
+    );
+    final unameSize =
+        (uname..layout(userInfoConstraints, parentUsesSize: true)).size;
+    final ctimeSize =
+        (ctime..layout(userInfoConstraints, parentUsesSize: true)).size;
+    final userInfoHeight = unameSize.height + ctimeSize.height;
+    final headerHeight = math.max(
+      math.max(kReplyAvatarSize, garbSize.height),
+      userInfoHeight,
+    );
+    size = constraints.constrainDimensions(maxWidth, headerHeight);
 
-    final unameTotalHeight = unameSize.height + ctimeSize.height;
-    final unameDy = (kReplyAvatarSize - unameTotalHeight) / 2;
-    setOffset(uname, Offset(_kReplyUnameDx, unameDy));
-
-    setOffset(ctime, Offset(_kReplyUnameDx, unameDy + unameSize.height));
+    // Keep the avatar top-aligned with the fork tree's guide line.
+    setOffset(avatar, Offset.zero);
+    final userInfoTop = (headerHeight - userInfoHeight) / 2;
+    setOffset(uname, Offset(_kReplyUnameDx, userInfoTop));
+    setOffset(ctime, Offset(_kReplyUnameDx, userInfoTop + unameSize.height));
     _userInfoWidth =
         _kReplyUnameDx + math.max(unameSize.width, ctimeSize.width);
 
-    size = constraints.constrainDimensions(maxWidth, kReplyAvatarSize);
+    if (garb != null) {
+      setOffset(
+        garb,
+        Offset(maxWidth - garbSize.width, (headerHeight - garbSize.height) / 2),
+      );
+    }
+    if (fanNum != null) {
+      setOffset(
+        fanNum,
+        Offset(
+          maxWidth - fanNumSize.width,
+          (headerHeight - fanNumSize.height) / 2,
+        ),
+      );
+    }
   }
 
   @override
@@ -164,8 +180,8 @@ class _RenderReplyHeaderLayout extends RenderBox
     doPaint(avatar);
     doPaint(uname);
     doPaint(ctime);
-    doPaint(fanNum);
     doPaint(garb);
+    if (garb != null) doPaint(fanNum);
   }
 
   set toUserPage(GestureTapCallback? value) {

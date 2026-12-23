@@ -475,46 +475,56 @@ class _VideoReplyReplyPanelState extends State<VideoReplyReplyPanel>
     final leftPad = tree
         ? (MediaQuery.sizeOf(context).width <= 640 ? 40.0 : 44.0)
         : 12.0;
+    final showProgress = widget.owner == null && _isUpstreamTreeStyle;
+    final showSort = widget.owner == null && !_isUpstreamTreeStyle;
     final padding = Padding(
       padding: EdgeInsets.fromLTRB(leftPad, 2.5, 6, 2.5),
       child: Row(
         spacing: 6,
         children: [
-          Obx(() {
-            // 子面板展示的是一个子树，而 B站 不提供子树总数；
-            // 楼层未完整时只能诚实说明还差多少，不能拿已加载量充总数。
-            if (widget.owner != null && !_data.isEnd) {
-              final loaded = _data.loadingState.value.data?.length ?? 0;
-              final total = _data.count.value;
-              final remain = total > 0 ? total - loaded : 0;
-              if (remain > 0) {
+          Expanded(
+            child: Obx(() {
+              // 子面板展示的是一个子树，而 B站 不提供子树总数；
+              // 楼层未完整时只能诚实说明还差多少，不能拿已加载量充总数。
+              if (widget.owner != null && !_data.isEnd) {
+                final loaded = _data.loadingState.value.data?.length ?? 0;
+                final total = _data.count.value;
+                final remain = total > 0 ? total - loaded : 0;
+                if (remain > 0) {
+                  return Text(
+                    '本楼层还有${NumUtils.numFormat(remain)}条未加载',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 13),
+                  );
+                }
+                return const SizedBox.shrink();
+              }
+              final count = _data.count.value;
+              if (widget.owner != null) {
+                // 楼层已完整：子树条数可精确算出
+                final sub = extractSubtree(
+                  _data.loadingState.value.data ?? const [],
+                  Int64(widget.rpid),
+                ).length;
                 return Text(
-                  '本楼层还有${NumUtils.numFormat(remain)}条未加载',
+                  '相关回复共${NumUtils.numFormat(sub)}条',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: const TextStyle(fontSize: 13),
                 );
               }
-              return const SizedBox.shrink();
-            }
-            final count = _data.count.value;
-            if (widget.owner != null) {
-              // 楼层已完整：子树条数可精确算出
-              final sub = extractSubtree(
-                _data.loadingState.value.data ?? const [],
-                Int64(widget.rpid),
-              ).length;
-              return Text(
-                '相关回复共${NumUtils.numFormat(sub)}条',
-                style: const TextStyle(fontSize: 13),
-              );
-            }
-            return count != -1
-                ? Text(
-                    '相关回复共${NumUtils.numFormat(count)}条',
-                    style: const TextStyle(fontSize: 13),
-                  )
-                : const SizedBox.shrink();
-          }),
-          if (widget.owner == null && _isUpstreamTreeStyle)
+              return count != -1
+                  ? Text(
+                      '相关回复共${NumUtils.numFormat(count)}条',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 13),
+                    )
+                  : const SizedBox.shrink();
+            }),
+          ),
+          if (showProgress)
             Expanded(
               child: Obx(
                 () {
@@ -533,10 +543,8 @@ class _VideoReplyReplyPanelState extends State<VideoReplyReplyPanel>
                   );
                 },
               ),
-            )
-          else
-            const Spacer(),
-          if (widget.owner == null && !_isUpstreamTreeStyle)
+            ),
+          if (showSort)
             TextButton.icon(
               style: Style.buttonStyle,
               onPressed: _data.queryBySort,
@@ -553,15 +561,18 @@ class _VideoReplyReplyPanelState extends State<VideoReplyReplyPanel>
     );
     return SliverPinnedHeader(
       backgroundColor: colorScheme.surface,
-      child: tree
-          ? _SortStripGuide(
-              headerRpid: widget.rpid,
-              colorScheme: colorScheme,
-              onToggleCollapse: controller.toggleCollapse,
-              hoveredLine: controller.hoveredLine,
-              child: padding,
-            )
-          : padding,
+      child: Material(
+        color: colorScheme.surface,
+        child: tree
+            ? _SortStripGuide(
+                headerRpid: widget.rpid,
+                colorScheme: colorScheme,
+                onToggleCollapse: controller.toggleCollapse,
+                hoveredLine: controller.hoveredLine,
+                child: padding,
+              )
+            : padding,
+      ),
     );
   }
 
