@@ -95,6 +95,7 @@ class OfflineAudioController extends GetxController
       typeTag: entry.typeTag!,
       isMp4: entry.mediaType == 1,
       hasDashAudio: entry.hasDashAudio,
+      audioOnly: entry.audioOnly,
     );
     updateCurrItem(entry);
     onOpenMedia(fileSource.audioSource ?? fileSource.videoSource)

@@ -201,8 +201,8 @@ class _ReplyPageState extends CommonRichTextPubPageState<LiveSendDmPanel>
       try {
         await PublishHistoryStorage.saveLiveDanmaku(
           content: message,
-          roomId: liveRoomController.roomId,
-          targetTitle: liveRoomController.roomInfoH5.value?.roomInfo?.title,
+          roomId: liveController.roomId,
+          targetTitle: liveController.roomInfoH5.value?.roomInfo?.title,
         );
       } catch (e) {
         // 静默处理保存失败，不影响用户体验
