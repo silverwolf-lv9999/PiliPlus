@@ -335,7 +335,7 @@ class _VideoReplyReplyPanelState extends State<VideoReplyReplyPanel>
   }
 
   /// 上游线程化展示入口：先把整层评论补全，再切到上游 ReplyTree 视图；
-  /// 已构建过则在上游线程化视图与当前（fork 树/flat）视图之间切换。
+  /// 已构建过则在「上游线程化视图」与「我的评论树（fork 树/flat）」之间来回切换。
   void _showThreadedReply() {
     if (_data.replyTree.rawValue != null) {
       _data
@@ -459,13 +459,36 @@ class _VideoReplyReplyPanelState extends State<VideoReplyReplyPanel>
                 : const SizedBox.shrink();
           }),
           if (widget.owner == null) ...[
-            IconButton(
-              visualDensity: .compact,
-              onPressed: _showThreadedReply,
-              icon: const Icon(Icons.view_comfortable_outlined, size: 22),
-              color: colorScheme.outline,
-              tooltip: '线程化展示',
-            ),
+            Obx(() {
+              final upstream = _showUpstreamTree;
+              final color = upstream
+                  ? colorScheme.primary
+                  : colorScheme.outline;
+              return Tooltip(
+                message: upstream
+                    ? '切回我的评论树'
+                    : '切换到上游线程化展示（需加载全部评论）',
+                child: TextButton.icon(
+                  style: Style.buttonStyle.copyWith(
+                    padding: const WidgetStatePropertyAll(
+                      EdgeInsets.symmetric(horizontal: 4),
+                    ),
+                  ),
+                  onPressed: _showThreadedReply,
+                  icon: Icon(
+                    upstream
+                        ? Icons.account_tree_outlined
+                        : Icons.view_comfortable_outlined,
+                    size: 18,
+                    color: color,
+                  ),
+                  label: Text(
+                    upstream ? '我的评论树' : '线程化',
+                    style: TextStyle(fontSize: 13, color: color),
+                  ),
+                ),
+              );
+            }),
             Expanded(
               child: Obx(
                 () {
