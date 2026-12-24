@@ -219,31 +219,55 @@ class _VideoReplyReplyPanelState extends State<VideoReplyReplyPanel>
       child: MiniScaffold(
         body: widget.isVideoDetail
             ? Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Container(
-                    height: 45,
-                    decoration: BoxDecoration(
-                      border: Border(
-                        bottom: BorderSide(
-                          width: 1,
-                          color: theme.dividerColor.withValues(alpha: 0.1),
+                  Material(
+                    color: theme.colorScheme.surface,
+                    child: DecoratedBox(
+                      position: DecorationPosition.foreground,
+                      decoration: BoxDecoration(
+                        border: Border(
+                          bottom: BorderSide(
+                            color: theme.colorScheme.outlineVariant,
+                          ),
                         ),
                       ),
-                    ),
-                    padding: const EdgeInsets.only(left: 12, right: 2),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: <Widget>[
-                        Text(isDialogue ? '对话列表' : '评论详情'),
-                        IconButton(
-                          tooltip: '关闭',
-                          icon: const Icon(Icons.close, size: 20),
-                          onPressed: Get.back,
-                        ),
-                      ],
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            children: [
+                              // Keep the close target clear of right-edge floating tools.
+                              IconButton(
+                                tooltip: '关闭',
+                                icon: const Icon(Icons.close, size: 20),
+                                onPressed: () => Navigator.maybePop(context),
+                              ),
+                              Expanded(
+                                child: Text(
+                                  isDialogue ? '对话列表' : '评论详情',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ],
+                          ),
+                          if (!isDialogue)
+                            Obx(
+                              () => _isRootCollapsed
+                                  ? const SizedBox.shrink()
+                                  : _buildSortStrip(
+                                      theme.colorScheme,
+                                      showGuide: false,
+                                    ),
+                            ),
+                        ],
+                      ),
                     ),
                   ),
-                  Expanded(child: child()),
+                  // The toolbar takes up layout space. A pinned sliver here
+                  // would paint on top of the first visible reply instead.
+                  Expanded(child: ClipRect(child: child())),
                 ],
               )
             : child(),
@@ -268,7 +292,21 @@ class _VideoReplyReplyPanelState extends State<VideoReplyReplyPanel>
         slivers: [
           if (!isDialogue) ...[
             _buildRootSliver(),
-            Obx(() => _sortWidget(theme.colorScheme, hide: _isRootCollapsed)),
+            if (!widget.isVideoDetail)
+              Obx(
+                () => _isRootCollapsed
+                    ? const SliverToBoxAdapter()
+                    : SliverPinnedHeader(
+                        backgroundColor: theme.colorScheme.surface,
+                        child: Material(
+                          color: theme.colorScheme.surface,
+                          child: _buildSortStrip(
+                            theme.colorScheme,
+                            showGuide: _useForkTree,
+                          ),
+                        ),
+                      ),
+              ),
           ],
           if (widget.owner != null)
             SliverToBoxAdapter(
@@ -466,13 +504,9 @@ class _VideoReplyReplyPanelState extends State<VideoReplyReplyPanel>
     );
   }
 
-  Widget _sortWidget(ColorScheme colorScheme, {required bool hide}) {
-    if (hide) {
-      return const SliverToBoxAdapter();
-    }
-    final tree = _useForkTree;
-    // 树模式下文本右移到与 depth-0 回复内容对齐（indentAt(1)=base），避开 x=29 主引导线；flat 模式保持原 x=12
-    final leftPad = tree
+  Widget _buildSortStrip(ColorScheme colorScheme, {required bool showGuide}) {
+    // The in-list strip shares the fork tree guide's gutter.
+    final leftPad = showGuide
         ? (MediaQuery.sizeOf(context).width <= 640 ? 40.0 : 44.0)
         : 12.0;
     final showProgress = widget.owner == null && _isUpstreamTreeStyle;
@@ -559,20 +593,13 @@ class _VideoReplyReplyPanelState extends State<VideoReplyReplyPanel>
         ],
       ),
     );
-    return SliverPinnedHeader(
-      backgroundColor: colorScheme.surface,
-      child: Material(
-        color: colorScheme.surface,
-        child: tree
-            ? _SortStripGuide(
-                headerRpid: widget.rpid,
-                colorScheme: colorScheme,
-                onToggleCollapse: controller.toggleCollapse,
-                hoveredLine: controller.hoveredLine,
-                child: padding,
-              )
-            : padding,
-      ),
+    if (!showGuide) return padding;
+    return _SortStripGuide(
+      headerRpid: widget.rpid,
+      colorScheme: colorScheme,
+      onToggleCollapse: controller.toggleCollapse,
+      hoveredLine: controller.hoveredLine,
+      child: padding,
     );
   }
 
